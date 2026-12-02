@@ -1,20 +1,89 @@
-import puppeteer from 'puppeteer';
+import fs from 'node:fs';
+import path from 'node:path';
+import chromium from '@sparticuz/chromium';
+import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { NextResponse } from 'next/server';
 
-export async function POST(request: Request) {
-  try {
-    const { html, styles, htmlClasses } = await request.json();
-    
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
+export const maxDuration = 60;
+export const dynamic = 'force-dynamic';
+
+function findLocalBrowserExecutable(): string | undefined {
+  const candidates = [
+    process.env.CHROME_EXECUTABLE_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe')
+      : undefined,
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+  ].filter((candidate): candidate is string => Boolean(candidate));
+
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
+async function launchBrowser(): Promise<Browser> {
+  const localExecutable = findLocalBrowserExecutable();
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+  if (isServerless || (process.platform === 'linux' && !localExecutable)) {
+    chromium.setGraphicsMode = false;
+    return puppeteer.launch({
+      args: await puppeteer.defaultArgs({ args: chromium.args, headless: 'shell' }),
+      executablePath: await chromium.executablePath(),
+      headless: 'shell',
     });
+  }
+
+  if (!localExecutable) {
+    throw new Error(
+      'No local Chrome or Edge executable found. Set CHROME_EXECUTABLE_PATH to generate PDFs locally.'
+    );
+  }
+
+  return puppeteer.launch({
+    executablePath: localExecutable,
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+  });
+}
+
+function getOrigin(request: Request): string {
+  const host =
+    request.headers.get('x-forwarded-host') || request.headers.get('host') || 'localhost:3000';
+  const forwardedProto = request.headers.get('x-forwarded-proto');
+  const protocol =
+    forwardedProto || (host.includes('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https');
+  return `${protocol}://${host}`;
+}
+
+async function renderPdfBuffer(page: Page): Promise<Uint8Array> {
+  const bodyHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+  const pdfHeight = Math.max(bodyHeight + 120, 1123); // Account for 20mm margins (~76px)
+
+  return page.pdf({
+    width: '210mm',
+    height: `${pdfHeight}px`,
+    printBackground: true,
+    margin: { top: '10mm', right: '0', bottom: '10mm', left: '0' },
+  });
+}
+
+export async function POST(request: Request) {
+  let browser: Browser | null = null;
+  try {
+    const { html } = await request.json();
+
+    browser = await launchBrowser();
     const page = await browser.newPage();
-    
+
     // Use the actual request host for the base URL so Puppeteer can reliably fetch images
-    const host = request.headers.get('host') || 'localhost:3000';
-    const protocol = host.includes('localhost') ? 'http' : 'https';
-    const origin = `${protocol}://${host}`;
+    const origin = getOrigin(request);
 
     // Inject Tailwind CDN with custom font configuration
     const styledHtml = `
@@ -80,7 +149,7 @@ export async function POST(request: Request) {
       await new Promise((resolve) => {
         const check = () => {
           const styles = document.querySelectorAll('style');
-          if (styles.length > 1) { 
+          if (styles.length > 1) {
             resolve(true);
           } else {
             requestAnimationFrame(check);
@@ -88,34 +157,28 @@ export async function POST(request: Request) {
         };
         check();
       });
-      
+
       // Wait for web fonts (Inter) to load so we don't get monospace fallback and broken layout
       await document.fonts.ready;
-      
+
       // Additional small delay to ensure rendering completes
-      await new Promise(r => setTimeout(r, 500));
+      await new Promise((r) => setTimeout(r, 500));
     });
 
-    const bodyHeight = await page.evaluate(() => document.documentElement.scrollHeight);
-    const pdfHeight = Math.max(bodyHeight + 120, 1123); // Account for 20mm margins (~76px)
+    const pdfBuffer = await renderPdfBuffer(page);
 
-    const pdfBuffer = await page.pdf({
-      width: '210mm',
-      height: `${pdfHeight}px`,
-      printBackground: true,
-      margin: { top: '10mm', right: '0', bottom: '10mm', left: '0' }
-    });
-    
-    await browser.close();
     return new NextResponse(Buffer.from(pdfBuffer), {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': 'attachment; filename="invoice.pdf"',
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('PDF Generation Error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  } finally {
+    await browser?.close();
   }
 }
 
@@ -128,28 +191,24 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Invalid parameters' }, { status: 400 });
   }
 
+  let browser: Browser | null = null;
   try {
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
+    browser = await launchBrowser();
     const page = await browser.newPage();
-    
+
     // Set viewport for a4 print
     await page.setViewport({ width: 1050, height: 1485 });
 
-    const host = request.headers.get('host') || 'localhost:3000';
-    const protocol = host.includes('localhost') ? 'http' : 'https';
-    const origin = `${protocol}://${host}`;
+    const origin = getOrigin(request);
 
     // Navigate to the view page
     const url = `${origin}/${type}s/${id}`;
-    
+
     // Wait until network is idle to ensure data is fetched and rendered
     await page.goto(url, { waitUntil: 'networkidle0' });
 
     // Additional small delay to ensure rendering completes
-    await new Promise(r => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 1500));
 
     // Inject fonts and styles to fix missing Rupee symbol and calendar icons
     await page.addStyleTag({
@@ -178,7 +237,7 @@ export async function GET(request: Request) {
           }
           ::placeholder { color: transparent !important; }
         }
-      `
+      `,
     });
 
     // Freeze inputs to text and wait for fonts
@@ -188,7 +247,7 @@ export async function GET(request: Request) {
         if (el instanceof HTMLInputElement) {
           el.setAttribute('value', el.value);
           if (el.type === 'checkbox' || el.type === 'radio') {
-             if (el.checked) el.setAttribute('checked', 'checked');
+            if (el.checked) el.setAttribute('checked', 'checked');
           }
         } else if (el instanceof HTMLTextAreaElement) {
           el.innerHTML = el.value;
@@ -206,30 +265,24 @@ export async function GET(request: Request) {
           }
         });
       });
-      
+
       // Wait for the Inter font to load completely
       await document.fonts.ready;
     });
 
-    const bodyHeight = await page.evaluate(() => document.documentElement.scrollHeight);
-    const pdfHeight = Math.max(bodyHeight + 120, 1123); // Account for 20mm margins (~76px)
+    const pdfBuffer = await renderPdfBuffer(page);
 
-    const pdfBuffer = await page.pdf({
-      width: '210mm',
-      height: `${pdfHeight}px`,
-      printBackground: true,
-      margin: { top: '10mm', right: '0', bottom: '10mm', left: '0' }
-    });
-    
-    await browser.close();
     return new NextResponse(Buffer.from(pdfBuffer), {
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `attachment; filename="${type}_${id}.pdf"`,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('PDF GET Generation Error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  } finally {
+    await browser?.close();
   }
 }
