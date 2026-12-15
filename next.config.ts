@@ -9,7 +9,7 @@ const withPWA = withPWAInit({
 const nextConfig: NextConfig = {
   serverExternalPackages: ['ws', 'puppeteer-core', '@sparticuz/chromium'],
   outputFileTracingIncludes: {
-    '/api/pdf': ['node_modules/@sparticuz/chromium/**/*'],
+    '/api/pdf': ['node_modules/@sparticuz/chromium/**/*', 'public/**/*'],
   },
 };
 

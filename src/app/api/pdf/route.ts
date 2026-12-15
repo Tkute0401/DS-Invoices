@@ -7,6 +7,38 @@ import { NextResponse } from 'next/server';
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
+const MIME_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.gif': 'image/gif',
+};
+
+function inlinePublicImages(html: string): string {
+  const publicDir = path.resolve(process.cwd(), 'public');
+
+  return html.replace(/(<img\b[^>]*?\bsrc=["'])(\/[^"']+)(["'])/gi, (match, prefix, srcPath, suffix) => {
+    const cleanRelative = srcPath.split('?')[0].replace(/^\/+/, '');
+    const resolved = path.resolve(publicDir, cleanRelative);
+
+    // Prevent path traversal outside public/
+    if (!resolved.startsWith(publicDir + path.sep) || !fs.existsSync(resolved)) {
+      return match;
+    }
+
+    const ext = path.extname(resolved).toLowerCase();
+    const mimeType = MIME_TYPES[ext];
+    if (!mimeType) {
+      return match;
+    }
+
+    const base64 = fs.readFileSync(resolved).toString('base64');
+    return `${prefix}data:${mimeType};base64,${base64}${suffix}`;
+  });
+}
+
 function findLocalBrowserExecutable(): string | undefined {
   const candidates = [
     process.env.CHROME_EXECUTABLE_PATH,
@@ -78,11 +110,12 @@ export async function POST(request: Request) {
   let browser: Browser | null = null;
   try {
     const { html } = await request.json();
+    const inlinedHtml = inlinePublicImages(typeof html === 'string' ? html : '');
 
     browser = await launchBrowser();
     const page = await browser.newPage();
 
-    // Use the actual request host for the base URL so Puppeteer can reliably fetch images
+    // Use the actual request host for the base URL for any remaining relative assets
     const origin = getOrigin(request);
 
     // Inject Tailwind CDN with custom font configuration
@@ -136,16 +169,15 @@ export async function POST(request: Request) {
         </head>
         <body class="bg-white">
           <div class="relative w-[210mm] bg-white text-sm text-gray-800 font-sans mx-auto overflow-x-hidden" style="zoom: 0.96; transform-origin: top center;">
-            ${html}
+            ${inlinedHtml}
           </div>
         </body>
       </html>
     `;
     await page.setContent(styledHtml, { waitUntil: 'load' });
 
-    // Wait for Tailwind CSS to generate and fonts to load
+    // Wait for Tailwind CSS, images, and fonts to load
     await page.evaluate(async () => {
-      // Wait for Tailwind to inject its style tag
       await new Promise((resolve) => {
         const check = () => {
           const styles = document.querySelectorAll('style');
@@ -158,10 +190,18 @@ export async function POST(request: Request) {
         check();
       });
 
-      // Wait for web fonts (Inter) to load so we don't get monospace fallback and broken layout
-      await document.fonts.ready;
+      await Promise.all(
+        Array.from(document.images).map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise((resolve) => {
+                img.addEventListener('load', resolve, { once: true });
+                img.addEventListener('error', resolve, { once: true });
+              })
+        )
+      );
 
-      // Additional small delay to ensure rendering completes
+      await document.fonts.ready;
       await new Promise((r) => setTimeout(r, 500));
     });
 
@@ -195,6 +235,19 @@ export async function GET(request: Request) {
   try {
     browser = await launchBrowser();
     const page = await browser.newPage();
+
+    // Forward session cookies and optional Vercel protection bypass header for protected deployments
+    const extraHeaders: Record<string, string> = {};
+    const cookie = request.headers.get('cookie');
+    if (cookie) {
+      extraHeaders.cookie = cookie;
+    }
+    if (process.env.VERCEL_AUTOMATION_BYPASS_SECRET) {
+      extraHeaders['x-vercel-protection-bypass'] = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+    }
+    if (Object.keys(extraHeaders).length > 0) {
+      await page.setExtraHTTPHeaders(extraHeaders);
+    }
 
     // Set viewport for a4 print
     await page.setViewport({ width: 1050, height: 1485 });

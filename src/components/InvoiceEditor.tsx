@@ -467,40 +467,36 @@ export default function InvoiceEditor({ invoiceId }: { invoiceId?: string }) {
         </div>
         
         {/* Header Section */}
-        <div className="relative w-[calc(100%+6rem)] border-t-8 border-black -mt-12 -ml-12 px-12 pt-12 pb-6 mb-8 flex flex-col">
-          <div className="flex justify-between items-start mb-5">
-            <div className="w-1/3 mt-[60px]">
-              <img src="/header-logo.png" alt="Company Logo" className="w-32 h-auto object-contain" />
+        <div className="relative w-[calc(100%+6rem)] border-t-8 border-black -mt-12 -ml-12 px-12 pt-12 pb-6 mb-8 grid grid-cols-[1fr_auto_1fr] items-start gap-4">
+          <div className="pt-10">
+            <img src="/header-logo.png" alt="Company Logo" className="w-32 h-auto object-contain mb-5" />
+            <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider mb-1 leading-tight">
+              Pandit Colony, Nashik<br />Maharashtra India - 422002.
             </div>
-            <div className="w-1/3 flex justify-center">
-              <h1 className="text-4xl text-black font-black tracking-widest uppercase mt-0">INVOICE</h1>
-            </div>
-            <div className="w-1/3 flex justify-end">
-              <div className={`${paymentStatusColor} text-white px-3 py-1 text-[11px] font-bold uppercase tracking-widest rounded mt-[60px] shadow-sm`}>{paymentStatus.replace('_', ' ')}</div>
+            <div className="text-[12px] text-black font-bold">
+              digitalsupremacy.in
             </div>
           </div>
-          <div className="flex justify-between">
-            <div className="w-1/2">
-              <div className="text-[11px] text-gray-500 font-bold uppercase tracking-wider mb-1 leading-tight">
-                Pandit Colony, Nashik<br />Maharashtra India - 422002.
-              </div>
-              <div className="text-[12px] text-black font-bold">
-                digitalsupremacy.in
-              </div>
+
+          <div className="flex justify-center">
+            <h1 className="text-4xl text-black font-black tracking-widest uppercase mt-0">INVOICE</h1>
+          </div>
+
+          <div className="flex flex-col items-end gap-1 text-[13px]">
+            <div className="flex justify-between w-48 border-b border-gray-200 pb-1">
+              <span className="text-gray-500 font-semibold uppercase tracking-wider text-xs mt-1">Date</span>
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="font-bold text-black bg-transparent text-right outline-none max-w-[120px]" />
             </div>
-            <div className="w-1/2 flex flex-col items-end gap-1 text-[13px] -mt-[100px]">
-              <div className="flex justify-between w-48 border-b border-gray-200 pb-1">
-                <span className="text-gray-500 font-semibold uppercase tracking-wider text-xs mt-1">Date</span>
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="font-bold text-black bg-transparent text-right outline-none max-w-[120px]" />
-              </div>
-              <div className="flex justify-between w-48 border-b border-gray-200 pb-1">
-                <span className="text-gray-500 font-semibold uppercase tracking-wider text-xs mt-1">Due Date</span>
-                <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="font-bold text-black bg-transparent text-right outline-none max-w-[120px]" />
-              </div>
-              <div className="flex justify-between w-48 border-b border-gray-200 pb-1">
-                <span className="text-gray-500 font-semibold uppercase tracking-wider text-xs mt-1">Invoice No</span>
-                <input type="text" value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} className="font-bold text-black bg-transparent text-right outline-none w-24" />
-              </div>
+            <div className="flex justify-between w-48 border-b border-gray-200 pb-1">
+              <span className="text-gray-500 font-semibold uppercase tracking-wider text-xs mt-1">Due Date</span>
+              <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="font-bold text-black bg-transparent text-right outline-none max-w-[120px]" />
+            </div>
+            <div className="flex justify-between w-48 border-b border-gray-200 pb-1">
+              <span className="text-gray-500 font-semibold uppercase tracking-wider text-xs mt-1">Invoice No</span>
+              <input type="text" value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} className="font-bold text-black bg-transparent text-right outline-none w-24" />
+            </div>
+            <div className={`${paymentStatusColor} text-white px-3 py-1 text-[11px] font-bold uppercase tracking-widest rounded mt-2 shadow-sm`}>
+              {paymentStatus.replace('_', ' ')}
             </div>
           </div>
         </div>
